@@ -45,8 +45,72 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
         most ~max_chars, each piece keeping the same breadcrumb.
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    lines = page["markdown"].splitlines()
+    path: list[tuple[int, str]] = []
+    body: list[str] = []
+    out: list[dict] = []
+    in_code = False
+    idx = 0
+
+    def breadcrumb() -> str:
+        return " > ".join([page["title"]] + [t for _, t in path])
+
+    def flush() -> None:
+        nonlocal idx, body
+        text = "\n".join(body).strip()
+        body = []
+        if not text:
+            return
+        crumb = breadcrumb()
+        # Keep fenced blocks intact when splitting oversized sections. Blank-line
+        # groups inside a fence belong to that same block.
+        blocks: list[str] = []
+        current: list[str] = []
+        fenced = False
+        for line in text.splitlines():
+            if not line.strip() and not fenced:
+                if current:
+                    blocks.append("\n".join(current).strip())
+                    current = []
+                continue
+            current.append(line)
+            if _FENCE.match(line.strip()):
+                fenced = not fenced
+        if current:
+            blocks.append("\n".join(current).strip())
+        pieces: list[str] = []
+        piece = ""
+        for block in blocks:
+            candidate = f"{piece}\n\n{block}" if piece else block
+            if piece and len(candidate) > max_chars:
+                pieces.append(piece)
+                piece = block
+            else:
+                piece = candidate
+        if piece:
+            pieces.append(piece)
+        for part in pieces:
+            out.append(_chunk(page, idx, crumb, f"{crumb}\n\n{part}"))
+            idx += 1
+
+    for line in lines:
+        if _FENCE.match(line.strip()):
+            in_code = not in_code
+            body.append(line)
+            continue
+        match = _HEADING.match(line) if not in_code else None
+        if match:
+            flush()
+            level, title = len(match.group(1)), match.group(2).strip()
+            if level == 1:
+                path = []
+            else:
+                path = [(n, t) for n, t in path if n < level]
+                path.append((level, title))
+        else:
+            body.append(line)
+    flush()
+    return out
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
